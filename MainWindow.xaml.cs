@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Management;
+using System.Text;
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Threading;
@@ -70,7 +71,7 @@ public partial class MainWindow : Window
             "3. Выбери и подтверди эту папку:\n\n" + _toolbarFolder + "\n\n" +
             "Появится панель BatteryBar с текущим зарядом. " +
             "Если нужно, разблокируй панель задач и перетащи BatteryBar рядом с «Ссылки».";
-        MessageBox.Show(message, "BatteryBar — настройка панели задач",
+        System.Windows.MessageBox.Show(message, "BatteryBar — настройка панели задач",
             MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -90,7 +91,7 @@ public partial class MainWindow : Window
             _trayIcon.Dispose();
             _trayIcon = null;
         }
-        Application.Current.Shutdown();
+        System.Windows.Application.Current.Shutdown();
     }
 
     private static void EnableAutoStart()
@@ -186,8 +187,9 @@ public partial class MainWindow : Window
                 "$v=$p.Data; if($v -is [array]){$v=$v[0]}; " +
                 "if($v -is [byte] -or $v -is [int]){[int]$v}";
             using var process = new Process();
+            var encodedScript = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
             process.StartInfo = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\\"") + "\"")
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encodedScript)
             {
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
             };
