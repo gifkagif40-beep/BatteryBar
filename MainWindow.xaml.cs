@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Management;
 using System.Text;
 using Microsoft.Win32;
@@ -43,21 +44,13 @@ public partial class MainWindow : Window
         menu.Items.Add("Как добавить на панель задач", null, (_, _) => ShowToolbarInstructions());
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => ExitApplication());
-
-        _trayIcon = new Forms.NotifyIcon
-        {
-            Icon = System.Drawing.SystemIcons.Information,
-            Text = "BatteryBar — заряд устройств",
-            ContextMenuStrip = menu,
-            Visible = true
-        };
+        _trayIcon = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Information, Text = "BatteryBar — заряд устройств", ContextMenuStrip = menu, Visible = true };
         _trayIcon.DoubleClick += (_, _) => ShowToolbarInstructions();
     }
 
     private void ShowToolbarInstructionsOnce()
     {
-        var marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BatteryBar", "instructions-shown");
+        var marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BatteryBar", "instructions-shown");
         if (File.Exists(marker)) return;
         File.WriteAllText(marker, DateTime.Now.ToString("O"));
         ShowToolbarInstructions();
@@ -65,32 +58,20 @@ public partial class MainWindow : Window
 
     private void ShowToolbarInstructions()
     {
-        var message = "Чтобы вывести заряд прямо в серую область панели задач Windows:\n\n" +
-            "1. Нажми правой кнопкой по панели задач.\n" +
-            "2. Открой «Панели инструментов» → «Создать панель инструментов…».\n" +
-            "3. Выбери и подтверди эту папку:\n\n" + _toolbarFolder + "\n\n" +
-            "Появится панель BatteryBar с текущим зарядом. " +
-            "Если нужно, разблокируй панель задач и перетащи BatteryBar рядом с «Ссылки».";
-        System.Windows.MessageBox.Show(message, "BatteryBar — настройка панели задач",
-            MessageBoxButton.OK, MessageBoxImage.Information);
+        var message = "Чтобы вывести заряд прямо в серую область панели задач Windows:\n\n1. Нажми правой кнопкой по панели задач.\n2. Открой «Панели инструментов» → «Создать панель инструментов…».\n3. Выбери и подтверди эту папку:\n\n" + _toolbarFolder + "\n\nПоявится панель BatteryBar с текущим зарядом. Если нужно, разблокируй панель задач и перетащи BatteryBar рядом с «Ссылки».";
+        System.Windows.MessageBox.Show(message, "BatteryBar — настройка панели задач", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void OpenToolbarFolder()
     {
-        try { Process.Start(new ProcessStartInfo("explorer.exe", _toolbarFolder) { UseShellExecute = true }); }
-        catch { }
+        try { Process.Start(new ProcessStartInfo("explorer.exe", _toolbarFolder) { UseShellExecute = true }); } catch { }
     }
 
     private void ExitApplication()
     {
         _closing = true;
         _timer.Stop();
-        if (_trayIcon is not null)
-        {
-            _trayIcon.Visible = false;
-            _trayIcon.Dispose();
-            _trayIcon = null;
-        }
+        if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
         System.Windows.Application.Current.Shutdown();
     }
 
@@ -117,18 +98,12 @@ public partial class MainWindow : Window
             var mouse = devices.FirstOrDefault(d => d.Kind == DeviceKind.Mouse);
             var headphones = devices.FirstOrDefault(d => d.Kind == DeviceKind.Headphones);
             var gamepad = devices.FirstOrDefault(d => d.Kind == DeviceKind.Gamepad);
-
             UpdateToolbarEntry("MOUSE", Format(mouse));
             UpdateToolbarEntry("HEADPHONES", Format(headphones));
             UpdateToolbarEntry("GAMEPAD", Format(gamepad));
-
-            if (_trayIcon is not null)
-                _trayIcon.Text = "BatteryBar — мышь: " + Format(mouse) + ", наушники: " + Format(headphones);
+            if (_trayIcon is not null) _trayIcon.Text = "BatteryBar — мышь: " + Format(mouse) + ", наушники: " + Format(headphones);
         }
-        catch
-        {
-            UpdateToolbarEntry("STATUS", "Нет данных");
-        }
+        catch { UpdateToolbarEntry("STATUS", "Нет данных"); }
         finally { _refreshing = false; }
     }
 
@@ -137,10 +112,7 @@ public partial class MainWindow : Window
         try
         {
             var prefix = label + " — ";
-            foreach (var oldFile in Directory.EnumerateFiles(_toolbarFolder)
-                         .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
-                File.Delete(oldFile);
-
+            foreach (var oldFile in Directory.EnumerateFiles(_toolbarFolder).Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) File.Delete(oldFile);
             var safeValue = string.Join("", value.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             var filePath = Path.Combine(_toolbarFolder, prefix + safeValue);
             if (!File.Exists(filePath)) File.WriteAllText(filePath, "BatteryBar");
@@ -148,17 +120,12 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    private static string Format(DeviceInfo? d)
-    {
-        if (d is null) return "Не найдено";
-        return d.Percent is >= 0 and <= 100 ? $"{d.Percent}%" : "Нет данных";
-    }
+    private static string Format(DeviceInfo? d) => d is null ? "Не найдено" : d.Percent is >= 0 and <= 100 ? $"{d.Percent}%" : "Нет данных";
 
     private static List<DeviceInfo> FindDevices()
     {
         var result = new List<DeviceInfo>();
-        using var searcher = new ManagementObjectSearcher(
-            "SELECT Name, PNPDeviceID FROM Win32_PnPEntity WHERE PNPDeviceID IS NOT NULL");
+        using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID FROM Win32_PnPEntity WHERE PNPDeviceID IS NOT NULL");
         foreach (ManagementObject item in searcher.Get())
         {
             var name = Convert.ToString(item["Name"]) ?? "";
@@ -167,12 +134,9 @@ public partial class MainWindow : Window
             var lower = (name + " " + id).ToLowerInvariant();
             DeviceKind? kind = null;
             if (lower.Contains("mouse") || lower.Contains("мыш") || lower.Contains("pointer")) kind = DeviceKind.Mouse;
-            else if (lower.Contains("headphone") || lower.Contains("headset") || lower.Contains("earbud") ||
-                     lower.Contains("audio") || lower.Contains("науш") || lower.Contains("гарнитур")) kind = DeviceKind.Headphones;
-            else if (lower.Contains("gamepad") || lower.Contains("controller") || lower.Contains("xbox") ||
-                     lower.Contains("playstation") || lower.Contains("джойст")) kind = DeviceKind.Gamepad;
-            if (kind is null) continue;
-            result.Add(new DeviceInfo(kind.Value, name, TryReadBatteryPercent(id)));
+            else if (lower.Contains("headphone") || lower.Contains("headset") || lower.Contains("earbud") || lower.Contains("audio") || lower.Contains("науш") || lower.Contains("гарнитур")) kind = DeviceKind.Headphones;
+            else if (lower.Contains("gamepad") || lower.Contains("controller") || lower.Contains("xbox") || lower.Contains("playstation") || lower.Contains("джойст")) kind = DeviceKind.Gamepad;
+            if (kind is not null) result.Add(new DeviceInfo(kind.Value, name, TryReadBatteryPercent(id)));
         }
         return result;
     }
@@ -182,17 +146,10 @@ public partial class MainWindow : Window
         try
         {
             var escaped = instanceId.Replace("'", "''");
-            var script = "$ErrorActionPreference='Stop'; " +
-                "$p=Get-PnpDeviceProperty -InstanceId '" + escaped + "' -KeyName 'DEVPKEY_Device_BatteryLife' -ErrorAction Stop; " +
-                "$v=$p.Data; if($v -is [array]){$v=$v[0]}; " +
-                "if($v -is [byte] -or $v -is [int]){[int]$v}";
+            var script = "$ErrorActionPreference='Stop'; $p=Get-PnpDeviceProperty -InstanceId '" + escaped + "' -KeyName 'DEVPKEY_Device_BatteryLife' -ErrorAction Stop; $v=$p.Data; if($v -is [array]){$v=$v[0]}; if($v -is [byte] -or $v -is [int]){[int]$v}";
             using var process = new Process();
             var encodedScript = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-            process.StartInfo = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encodedScript)
-            {
-                CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
-            };
+            process.StartInfo = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + encodedScript) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
             process.Start();
             var output = process.StandardOutput.ReadToEnd().Trim();
             if (!process.WaitForExit(1500)) { process.Kill(true); return null; }
@@ -204,22 +161,11 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        if (!_closing)
-        {
-            e.Cancel = true;
-            Hide();
-            return;
-        }
+        if (!_closing) { e.Cancel = true; Hide(); return; }
         _timer.Stop();
     }
 
-    protected override void OnClosed(EventArgs e)
-    {
-        _closing = true;
-        _timer.Stop();
-        base.OnClosed(e);
-    }
-
+    protected override void OnClosed(EventArgs e) { _closing = true; _timer.Stop(); base.OnClosed(e); }
     private enum DeviceKind { Mouse, Headphones, Gamepad }
     private sealed record DeviceInfo(DeviceKind Kind, string Name, int? Percent);
 }
