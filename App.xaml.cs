@@ -1,3 +1,3 @@
 using System.Windows;
 namespace BatteryBar;
-public partial class App : Application { }
+public partial class App : System.Windows.Application { }
