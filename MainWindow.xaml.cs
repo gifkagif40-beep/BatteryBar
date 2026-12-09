@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -9,8 +10,9 @@ namespace BatteryBar;
 
 public partial class MainWindow : Window
 {
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
     private bool _closing;
+    private bool _refreshing;
 
     public MainWindow()
     {
@@ -22,8 +24,25 @@ public partial class MainWindow : Window
     {
         PositionAtBottom();
         MakeClickThrough();
+        EnableAutoStart();
         await RefreshDevices();
         _timer.Start();
+    }
+
+    private static void EnableAutoStart()
+    {
+        try
+        {
+            var executablePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(executablePath)) return;
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\\Microsoft\\Windows\\CurrentVersion\\Run", writable: true)
+                ?? Registry.CurrentUser.CreateSubKey(@"Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+            key?.SetValue("BatteryBar", $"\"{executablePath}\"");
+        }
+        catch
+        {
+            // If startup registration is blocked, the overlay still works for this session.
+        }
     }
 
     private void PositionAtBottom()
@@ -42,6 +61,8 @@ public partial class MainWindow : Window
 
     private async Task RefreshDevices()
     {
+        if (_refreshing || _closing) return;
+        _refreshing = true;
         try
         {
             var devices = await Task.Run(FindDevices);
@@ -53,6 +74,10 @@ public partial class MainWindow : Window
         catch
         {
             StatusValue.Text = "Ожидание";
+        }
+        finally
+        {
+            _refreshing = false;
         }
     }
 
