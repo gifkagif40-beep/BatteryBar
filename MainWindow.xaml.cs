@@ -1,16 +1,18 @@
 using System.Diagnostics;
 using System.Management;
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 
 namespace BatteryBar;
 
 public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly string _toolbarFolder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BatteryBar", "Toolbar");
+    private Forms.NotifyIcon? _trayIcon;
     private bool _closing;
     private bool _refreshing;
 
@@ -22,11 +24,73 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        PositionAtBottom();
-        MakeClickThrough();
+        Hide();
+        ShowInTaskbar = false;
+        Directory.CreateDirectory(_toolbarFolder);
+        SetupTrayIcon();
         EnableAutoStart();
+        ShowToolbarInstructionsOnce();
         await RefreshDevices();
         _timer.Start();
+    }
+
+    private void SetupTrayIcon()
+    {
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Обновить сейчас", null, async (_, _) => await RefreshDevices());
+        menu.Items.Add("Открыть папку панели", null, (_, _) => OpenToolbarFolder());
+        menu.Items.Add("Как добавить на панель задач", null, (_, _) => ShowToolbarInstructions());
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add("Выход", null, (_, _) => ExitApplication());
+
+        _trayIcon = new Forms.NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Information,
+            Text = "BatteryBar — заряд устройств",
+            ContextMenuStrip = menu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => ShowToolbarInstructions();
+    }
+
+    private void ShowToolbarInstructionsOnce()
+    {
+        var marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BatteryBar", "instructions-shown");
+        if (File.Exists(marker)) return;
+        File.WriteAllText(marker, DateTime.Now.ToString("O"));
+        ShowToolbarInstructions();
+    }
+
+    private void ShowToolbarInstructions()
+    {
+        var message = "Чтобы вывести заряд прямо в серую область панели задач Windows:\n\n" +
+            "1. Нажми правой кнопкой по панели задач.\n" +
+            "2. Открой «Панели инструментов» → «Создать панель инструментов…».\n" +
+            "3. Выбери и подтверди эту папку:\n\n" + _toolbarFolder + "\n\n" +
+            "Появится панель BatteryBar с текущим зарядом. " +
+            "Если нужно, разблокируй панель задач и перетащи BatteryBar рядом с «Ссылки».";
+        MessageBox.Show(message, "BatteryBar — настройка панели задач",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OpenToolbarFolder()
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", _toolbarFolder) { UseShellExecute = true }); }
+        catch { }
+    }
+
+    private void ExitApplication()
+    {
+        _closing = true;
+        _timer.Stop();
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+        Application.Current.Shutdown();
     }
 
     private static void EnableAutoStart()
@@ -37,26 +101,9 @@ public partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(executablePath)) return;
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true)
                 ?? Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            key?.SetValue("BatteryBar", $"\"{executablePath}\"");
+            key?.SetValue("BatteryBar", $"\\"{executablePath}\\"");
         }
-        catch
-        {
-            // If startup registration is blocked, the overlay still works for this session.
-        }
-    }
-
-    private void PositionAtBottom()
-    {
-        var area = SystemParameters.WorkArea;
-        Left = area.Left + (area.Width - Width) / 2;
-        Top = area.Bottom - Height - 12;
-    }
-
-    private void MakeClickThrough()
-    {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        var ex = GetWindowLong(hwnd, GwlExStyle);
-        SetWindowLong(hwnd, GwlExStyle, ex | WsExTransparent | WsExToolWindow | WsExNoActivate);
+        catch { }
     }
 
     private async Task RefreshDevices()
@@ -66,19 +113,38 @@ public partial class MainWindow : Window
         try
         {
             var devices = await Task.Run(FindDevices);
-            MouseValue.Text = Format(devices.FirstOrDefault(d => d.Kind == DeviceKind.Mouse));
-            HeadphonesValue.Text = Format(devices.FirstOrDefault(d => d.Kind == DeviceKind.Headphones));
-            GamepadValue.Text = Format(devices.FirstOrDefault(d => d.Kind == DeviceKind.Gamepad));
-            StatusValue.Text = $"{devices.Count} устройств";
+            var mouse = devices.FirstOrDefault(d => d.Kind == DeviceKind.Mouse);
+            var headphones = devices.FirstOrDefault(d => d.Kind == DeviceKind.Headphones);
+            var gamepad = devices.FirstOrDefault(d => d.Kind == DeviceKind.Gamepad);
+
+            UpdateToolbarEntry("MOUSE", Format(mouse));
+            UpdateToolbarEntry("HEADPHONES", Format(headphones));
+            UpdateToolbarEntry("GAMEPAD", Format(gamepad));
+
+            if (_trayIcon is not null)
+                _trayIcon.Text = "BatteryBar — мышь: " + Format(mouse) + ", наушники: " + Format(headphones);
         }
         catch
         {
-            StatusValue.Text = "Ожидание";
+            UpdateToolbarEntry("STATUS", "Нет данных");
         }
-        finally
+        finally { _refreshing = false; }
+    }
+
+    private void UpdateToolbarEntry(string label, string value)
+    {
+        try
         {
-            _refreshing = false;
+            var prefix = label + " — ";
+            foreach (var oldFile in Directory.EnumerateFiles(_toolbarFolder)
+                         .Where(f => Path.GetFileName(f).StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                File.Delete(oldFile);
+
+            var safeValue = string.Join("", value.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var filePath = Path.Combine(_toolbarFolder, prefix + safeValue);
+            if (!File.Exists(filePath)) File.WriteAllText(filePath, "BatteryBar");
         }
+        catch { }
     }
 
     private static string Format(DeviceInfo? d)
@@ -105,14 +171,11 @@ public partial class MainWindow : Window
             else if (lower.Contains("gamepad") || lower.Contains("controller") || lower.Contains("xbox") ||
                      lower.Contains("playstation") || lower.Contains("джойст")) kind = DeviceKind.Gamepad;
             if (kind is null) continue;
-            var percent = TryReadBatteryPercent(id);
-            result.Add(new DeviceInfo(kind.Value, name, percent));
+            result.Add(new DeviceInfo(kind.Value, name, TryReadBatteryPercent(id)));
         }
         return result;
     }
 
-    // Windows exposes battery percentages only for devices whose firmware/driver publishes them.
-    // Probe the standard PnP battery-life property; unsupported devices remain "Нет данных".
     private static int? TryReadBatteryPercent(string instanceId)
     {
         try
@@ -124,7 +187,7 @@ public partial class MainWindow : Window
                 "if($v -is [byte] -or $v -is [int]){[int]$v}";
             using var process = new Process();
             process.StartInfo = new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\"") + "\"")
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script.Replace("\"", "\\\\"") + "\"")
             {
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
             };
@@ -139,22 +202,21 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        _closing = true;
+        if (!_closing)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
         _timer.Stop();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         _closing = true;
+        _timer.Stop();
         base.OnClosed(e);
     }
-
-    private const int GwlExStyle = -20;
-    private const int WsExTransparent = 0x20;
-    private const int WsExToolWindow = 0x80;
-    private const int WsExNoActivate = 0x08000000;
-    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-    [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
     private enum DeviceKind { Mouse, Headphones, Gamepad }
     private sealed record DeviceInfo(DeviceKind Kind, string Name, int? Percent);
