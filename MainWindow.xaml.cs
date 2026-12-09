@@ -36,7 +36,7 @@ public partial class MainWindow : Window
             var executablePath = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(executablePath)) return;
             using var key = Registry.CurrentUser.OpenSubKey(@"Software\\Microsoft\\Windows\\CurrentVersion\\Run", writable: true)
-                ?? Registry.CurrentUser.CreateSubKey(@"Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+                ?? Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
             key?.SetValue("BatteryBar", $"\"{executablePath}\"");
         }
         catch
